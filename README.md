@@ -1,8 +1,8 @@
 # Predator Sensei
 
 A Linux dashboard for Acer Predator fans, temperatures, four-zone keyboard
-lighting and 15 application shortcuts. Turbo and CoolBoost controls are
-still pending.
+lighting and 15 application shortcuts. Experimental CoolBoost and Turbo fans
+controls are available in the 0.8.0 development build.
 
 First target: **Acer Predator PH517-51** (Predator Helios 500, 2018 — i7-8750H,
 GTX 1070 Mobile, 4-zone RGB keyboard).
@@ -43,10 +43,12 @@ The preference lives in the user's XDG autostart directory.
   fan and RGB controls and the dedicated quick key event node while it
   is loaded. The dashboard runs without root privileges.
 
-The installer places kernel sources in `/usr/src/predator_sensei-0.7.0`,
+The installer places kernel sources in `/usr/src/predator_sensei-0.8.0`,
 the application under `/usr/local/lib/predator-sensei`, the CLI link in
 `/usr/local/bin`, the launcher and icon under `/usr/local/share`, and the
-unit in `/etc/systemd/system`. DKMS handles future kernel builds.
+unit in `/etc/systemd/system`. For Cinnamon menu discovery it also links
+the launcher into `~/.local/share/applications` for the installing user,
+preserving any existing entry. DKMS handles future kernel builds.
 
 To disable hardware access, quit the dashboard and stop boot loading.
 
@@ -124,6 +126,44 @@ Normal monitoring leaves fans, Turbo, CoolBoost and power settings alone.
 Slot 0 controls the CPU fan and slot 3 the GPU fan. Choose Manual under either fan to
 open its speed slider.
 
+### CoolBoost and Turbo fans (experimental)
+
+Start with both fans in Auto. **Turbo fans** requests Max on both fans
+and checks both modes and RPM readings. Use **Both to Auto** to release
+them together. The preset leaves GPU clocks, power limits, the Turbo LED
+and firmware Turbo flags unchanged. Individual fan buttons remain available.
+A failed transition triggers an attempt to restore Auto.
+
+**CoolBoost** adjusts Acer's automatic cooling policy only when the
+firmware advertises a recognized capability and returns a valid state.
+The driver checks temperatures and fan readings, verifies the result and
+skips repeat writes. Both chips must be below 70 °C. Disabling requires
+both fans to report 500–10,000 RPM. When disabled, the firmware can
+report zero RPM in Auto for several minutes at idle. You can re-enable
+CoolBoost during this period if the sensor readings remain valid.
+CoolBoost is a firmware preference. Unlike Manual
+and Max, it is not reset when the dashboard exits.
+
+To inspect support before installing, quit the dashboard including its tray
+and leave both fans in Auto. The command below temporarily replaces the
+installed module with a signed read-only probe and then restarts the
+previously active service. The sudo prompt hides password keystrokes.
+
+```sh
+make -C kernel probe-boost
+```
+
+With the updated driver installed, `sensei boost-probe` reads the same
+three firmware replies without restarting anything.
+
+To test the development controls temporarily, quit the existing dashboard,
+return both fans to Auto and run this from the checkout. The development
+module stays loaded until you quit the test dashboard.
+
+```sh
+make -C kernel try-boost
+```
+
 ### Interactive fan control (experimental)
 
 Open the opt-in dashboard from the project root. If needed, it signs and
@@ -156,9 +196,14 @@ are in Auto, firmware can still let both coast down.
 Before this change, after switching back to Auto, both RPMs could
 read zero. In two [timed observations](docs/PH517-51-PROBE.md#timed-auto-recovery-v031),
 positive readings returned by 16.3 and 49.8 seconds without reloading.
-The cause is unknown. Do not rely on mode readback alone. The GUI logs elapsed time,
-temperatures and fan readings for 60 seconds after Auto and reports when
-both RPM readings become positive again. Avoid Turbo, suspend
+With CoolBoost off, the [Turbo fans test](docs/PH517-51-PROBE.md#turbo-fans-with-coolboost-off)
+confirmed Auto immediately. Both RPM readings reached zero at +2.3 seconds
+and became positive again at +38.3 seconds. Idle intervals can last longer.
+Mode readback confirms who controls the fans. It cannot confirm rotation.
+
+The dashboard logs elapsed time, temperatures and RPM for 60 seconds
+after Auto. If either RPM is still zero or missing, the dashboard keeps
+checking and updates the warning when both readings return. Avoid suspend
 and competing fan tools during testing.
 
 The kernel checks the model, BIOS V1.16 and bitmap 0x227 before enabling

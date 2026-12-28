@@ -18,7 +18,8 @@ class ManualSlider(unittest.TestCase):
         self.mode = self.enterContext(patch("hardware.set_fan_mode"))
         self.enterContext(patch.object(Dashboard, "refresh"))
         self.enterContext(patch("quick_keys.hw.SYSFS", Path("/nonexistent-test")))
-        self.window = Dashboard()
+        with patch.object(Path, "exists", return_value=True):
+            self.window = Dashboard()
         self.addCleanup(GLib.source_remove, self.window.timer)
 
     def apply(self, name):
@@ -92,6 +93,58 @@ class ManualSlider(unittest.TestCase):
         saved = save.call_args.args[1]
         self.assertEqual(len(saved), 15)
         self.assertTrue(saved["Green-5"].endswith(".desktop"))
+
+    def test_late_auto_recovery(self):
+        w = self.window
+        w.auto_started = 100
+        w.saw_zero = False
+        stopped = {"CPU": "Auto · 0 rpm", "GPU": "Auto · 0 rpm"}
+        with patch("dashboard.monotonic", side_effect=[102.3, 161, 185]), patch("builtins.print") as log:
+            w.display(w.generation, {}, stopped, "0 RPM", True)
+            self.assertIn("Auto is active", w.feedback.get_text())
+            w.display(w.generation, {}, stopped, "0 RPM", True)
+            self.assertIn("unconfirmed", w.feedback.get_text())
+            w.display(w.generation, {}, {"CPU": "Auto · 1738 rpm", "GPU": "Auto · 1400 rpm"}, "", True)
+            self.assertIn("+85.0s", w.feedback.get_text())
+            self.assertIsNone(w.auto_started)
+            log.assert_called_once()
+        self.mode.assert_not_called()
+
+    def test_boost_controls(self):
+        w = self.window
+        fans = {"CPU": "Auto · 2100 rpm", "GPU": "Auto · 1700 rpm"}
+
+        def click(widget):
+            widget.clicked()
+            w.mode_worker.join()
+            while w.changing:
+                GLib.MainContext.default().iteration(True)
+
+        w.display(w.generation, {}, fans, "", True)
+        self.assertFalse(w.coolboost.get_sensitive())
+        w.display(w.generation, {}, dict(fans, CPU="Auto · 0 rpm"), "CPU reported 0 RPM", True, True)
+        self.assertFalse(w.coolboost.get_sensitive())
+        self.assertIn("Waiting for RPM", w.coolboost.get_label())
+        w.display(w.generation, {}, dict(fans, CPU="Auto · 0 rpm"), "CPU reported 0 RPM", True, False)
+        self.assertTrue(w.coolboost.get_sensitive())
+        with patch("hardware.set_coolboost") as change:
+            click(w.coolboost)
+            change.assert_called_once_with(True)
+        self.assertFalse(w.managed)
+        with patch("hardware.set_turbo_fans") as change:
+            w.display(w.generation, {}, fans, "", True, True)
+            click(w.turbo)
+            change.assert_called_once_with(True)
+            self.assertEqual(w.managed, {"CPU", "GPU"})
+            fans["GPU"] = "Max · 4300 rpm"
+            w.display(w.generation, {}, fans, "", True, True)
+            self.assertFalse(w.turbo.get_sensitive())
+            self.assertFalse(w.coolboost.get_sensitive())
+            fans["CPU"] = "Max · 4300 rpm"
+            w.display(w.generation, {}, fans, "", True, True)
+            click(w.turbo)
+            change.assert_called_with(False)
+            self.assertFalse(w.managed)
 
     def test_preview_and_apply(self):
         w = self.window

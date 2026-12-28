@@ -148,3 +148,27 @@ bank (0 until known) and button (0 on bank change), or `unavailable`.
 The dashboard reads an initial snapshot without launching and watches
 for new events via POLLPRI. The kernel associates each button with its
 bank so missing a P notification cannot desynchronize the app.
+
+## CoolBoost and Turbo fans · PH517-51 V1.16
+
+[Hardware results](PH517-51-PROBE.md#cooling-controls--bios-v116) distinguish
+these two features. The stock Acer driver and this driver share the WMI
+interface. The dashboard does not subscribe to a Turbo event.
+
+- APGeAction GUID `61EF69EA-865C-4BC3-A502-A0DEBA0CB531` maps to WMAA.
+  Method 2 with input 7 must return exactly 0x100 on this model. A separate
+  method 2 query with 0x207 must return 0 (off) or 0x100 (on). A state
+  reply by itself does not establish support.
+- The driver sends method 1 with 7 (off) or 0x10007 (on) only on a change.
+  It holds the fan control lock, checks both Auto modes, temperatures and
+  tachometers and reads back the result. Disabling requires positive RPM.
+  Enabling accepts valid zero readings in Auto. On a failed disable
+  request, rollback requires a fresh query confirming that the state
+  actually changed. No arbitrary WMI command interface is exposed.
+- The `both max` and `both release` fan commands use methods 14 and 15 on
+  slots 0 and 3. Both modes and both RPMs are checked after enabling.
+  The two writes are sequential and other Sensei fan requests wait until
+  they finish. A failure triggers Auto for the affected slots.
+- Firmware Turbo, Turbo LED and GPU level writes are excluded. The protocol
+  described in [Rusty Predator](https://github.com/yavicosod/rusty-predator/blob/HEAD/docs/firmware-interface.md)
+  for a PT515-51 cannot be assumed on this model.

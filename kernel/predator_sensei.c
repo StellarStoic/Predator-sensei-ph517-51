@@ -60,7 +60,7 @@ static u64 ps_mask;
  * The method returns one packed integer (buffer or integer); we return the raw
  * output in *out so callers can inspect byte 0 (status) themselves.
  */
-static int ps_call(u32 method, u64 in, u64 *out)
+static int ps_wmi_call(const char *guid, u32 method, u64 in, u64 *out)
 {
 	struct acpi_buffer input = { sizeof(u64), &in };
 	struct acpi_buffer result = { ACPI_ALLOCATE_BUFFER, NULL };
@@ -69,7 +69,7 @@ static int ps_call(u32 method, u64 in, u64 *out)
 	int ret = 0;
 
 	mutex_lock(&ps_lock);
-	status = wmi_evaluate_method(PS_WMI_GUID, 0, method, &input, &result);
+	status = wmi_evaluate_method(guid, 0, method, &input, &result);
 	mutex_unlock(&ps_lock);
 
 	obj = result.pointer;
@@ -88,6 +88,11 @@ static int ps_call(u32 method, u64 in, u64 *out)
 	}
 	kfree(obj);
 	return ret;
+}
+
+static int ps_call(u32 method, u64 in, u64 *out)
+{
+	return ps_wmi_call(PS_WMI_GUID, method, in, out);
 }
 
 /* Read one sensor id: 0 on success, negative errno on WMI/status failure. */
@@ -215,6 +220,7 @@ static DEVICE_ATTR_RO(probe);
 #include "fan_test.h"
 #include "fan_control.h"
 #include "keyboard.h"
+#include "boost.h"
 
 static struct attribute *ps_attrs[] = {
 	&dev_attr_supported_sensors.attr,
@@ -229,6 +235,7 @@ static struct attribute *ps_attrs[] = {
 	&dev_attr_fan3_duty.attr,
 	&dev_attr_fan_slots.attr,
 	&dev_attr_probe.attr,
+	&dev_attr_boost_probe.attr,
 	NULL,
 };
 
@@ -262,6 +269,7 @@ static struct platform_device *ps_pdev;
 
 static struct attribute *control_attrs[] = {
 	&dev_attr_quick_key.attr,
+	&dev_attr_coolboost.attr,
 	&dev_attr_fan_hold.attr,
 	&dev_attr_fan_mode.attr,
 	&dev_attr_keyboard_rgb.attr,
@@ -343,5 +351,5 @@ module_exit(ps_exit);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("StellarStoic");
 MODULE_DESCRIPTION("Predator Sensei: Acer Predator gaming WMI probe (temps, fans)");
-MODULE_VERSION("0.7.0");
-MODULE_ALIAS("wmi:" PS_WMI_GUID);
+MODULE_VERSION("0.8.0");
+/* Load explicitly. WMI modalias autoload would preempt the control service. */

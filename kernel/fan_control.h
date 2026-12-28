@@ -86,6 +86,35 @@ static int ps_control(int slot, int target)
 	return -EIO;
 }
 
+/* A cooling-only preset. No LED, power, clock or misc-setting writes.
+ * Enter from Auto only so rollback never loses a user's Manual setting.
+ * test_lock covers both operations and their readback.
+ */
+static int ps_turbo_fans(bool on)
+{
+	int cpu = ps_mode(0), gpu = ps_mode(3);
+	int ret, first, second;
+
+	if (on) {
+		if (cpu != 1 || gpu != 1 || managed_slots)
+			return -EBUSY;
+		ret = ps_control(0, 2);
+		if (!ret)
+			ret = ps_control(3, 2);
+		if (!ret && ps_mode(0) == 2 && ps_mode(3) == 2 &&
+		    !ps_control_sample("turbo fans", 0, 2) &&
+		    !ps_control_sample("turbo fans", 3, 2))
+			return 0;
+	} else {
+		if (cpu != 2 || gpu != 2 || managed_slots != 9)
+			return -EBUSY;
+	}
+	/* Always attempt both releases, even when the first one fails. */
+	first = (managed_slots & 1) ? ps_control(0, 1) : 0;
+	second = (managed_slots & 8) ? ps_control(3, 1) : 0;
+	return (on || first || second) ? -EIO : 0;
+}
+
 static ssize_t fan_mode_store(struct device *dev, struct device_attribute *attr,
 			      const char *buf, size_t count)
 {
@@ -96,6 +125,12 @@ static ssize_t fan_mode_store(struct device *dev, struct device_attribute *attr,
 		return -ENODEV;
 	if (count < 7 || memchr(buf, 0, count))
 		return -EINVAL;
+	if (sysfs_streq(buf, "both max") || sysfs_streq(buf, "both release")) {
+		mutex_lock(&test_lock);
+		ret = ps_turbo_fans(sysfs_streq(buf, "both max"));
+		mutex_unlock(&test_lock);
+		return ret ? ret : count;
+	}
 	if (!strncmp(buf, "cpu ", 4))
 		slot = 0;
 	else if (!strncmp(buf, "gpu ", 4))

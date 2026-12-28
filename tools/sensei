@@ -16,6 +16,8 @@ def status():
             print(f"{label} fan  {value}")
         if warning:
             print(warning)
+        if (hw.SYSFS / "coolboost").exists():
+            print("CoolBoost", {True: "On", False: "Off", None: "Unavailable"}[hw.coolboost_state()])
         metadata()
     else:
         print("Fan readings unavailable. Load predator_sensei with make -C kernel load.")
@@ -46,6 +48,7 @@ def main():
     check = commands.add_parser("check-fans", help="observe Auto RPM and temperatures for 30 seconds")
     check.add_argument("--recovery", action="store_true", help="watch for sustained positive RPM after Auto")
     commands.add_parser("probe", help="read Acer WMI slots, bitmap and sensor IDs 1–24")
+    commands.add_parser("boost-probe", help="read CoolBoost and Turbo firmware replies")
     gui = commands.add_parser("gui", help="open the GTK dashboard")
     gui.add_argument("--tray", action="store_true", help="start in the notification area")
     rgb = commands.add_parser("rgb", help="set four static keyboard colors from left to right")
@@ -60,6 +63,11 @@ def main():
             print("Static colors sent. Check the keyboard to confirm.")
         elif args.command == "check-fans":
             hw.check_cooling(args.recovery)
+        elif args.command == "boost-probe":
+            raw = hw.read(hw.SYSFS / "boost_probe")
+            if not raw:
+                raise OSError("Boost probe unavailable. Check model, BIOS and driver version.")
+            print(raw)
         elif args.command == "probe":
             probe()
         else:

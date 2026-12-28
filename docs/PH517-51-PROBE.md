@@ -299,3 +299,52 @@ actual LEDs established this correction for BIOS V1.16.
 
 The dashboard translates the ID before selecting an assignment. The
 kernel reports the raw bank unchanged.
+
+## Cooling controls · BIOS V1.16
+
+The 2026-12-28 read-only test on the PH517-51 returned these values.
+All five WMI calls completed. The low byte distinguishes firmware success
+from unsupported operations.
+
+| Query | Raw value | Interpretation |
+|---|---|---|
+| APGeAction GetFunction(7) | 0x100 | CoolBoost offered |
+| APGeAction GetFunction(0x207) | 0x100 | CoolBoost on |
+| AcerGamingFunction GetGamingLED(1) | 0x1 | Unsupported |
+| Gaming method 23, index 1 | 0x1 | Unsupported |
+| Gaming method 23, index 5 | 0x1 | Unsupported |
+
+SSDT7 on this machine maps WMAA methods 1 and 2 to four-byte and
+eight-byte replies respectively. WMBH has no method 22 or 23 case and
+returns One for unrecognized methods. Subsequent probes omit those
+misc queries. There is no separate Turbo key on this machine.
+
+With both slots in Auto, the probe showed 0 RPM at 66 °C CPU and 39 °C
+GPU. Later read-only observations showed 2,059 and 1,692 RPM, followed by
+more zeros at idle. Neither the probe nor the dashboard needs to send a
+fan command for both readings to reach zero.
+
+Disabling CoolBoost changed the state reply from 0x100 to 0 while the
+capability stayed 0x100. With it off, both Auto readings remained at zero
+for several minutes at idle. A later sample showed 1,738 CPU and 1,411 GPU
+RPM at 48 °C and 47 °C. These readings describe the test rather than fixed
+thresholds. The driver allows increasing cooling from a valid zero reading.
+
+### Turbo fans with CoolBoost off
+
+Both slots reported Max (CPU 4,203 RPM, GPU 3,506 RPM) on the first
+readback. The release command immediately confirmed Auto on both slots.
+The fans were still reporting 4,409 and 4,364 RPM at that instant.
+
+| Time after release | CPU °C | GPU °C | CPU RPM | GPU RPM |
+|---|---:|---:|---:|---:|
+| +0.4 s | 46 | 43 | 3,593 | 3,692 |
+| +2.3 s | 44 | 43 | 0 | 0 |
+| +36.3 s | 49 | 48 | 0 | 0 |
+| +38.3 s | 49 | 48 | 1,799 | 1,831 |
+| +60.3 s | 47 | 46 | 1,736 | 1,401 |
+
+Positive readings persisted through the final sample. The timing fits a
+temperature-dependent idle policy, but this trace cannot distinguish a
+physical stop from missing tachometer feedback or identify a restart
+threshold. No reload or additional fan command was needed.

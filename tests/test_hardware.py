@@ -43,6 +43,27 @@ class Cooling(unittest.TestCase):
         self.sleep = self.enterContext(patch("time.sleep"))
         self.enterContext(patch("builtins.print"))
 
+    def test_coolboost(self):
+        with patch.object(hw, "write_control") as write:
+            with self.assertRaises(OSError):
+                hw.set_coolboost(True)
+            self.data["coolboost"] = "0"
+            hw.set_coolboost(False)
+            write.assert_not_called()
+            with self.assertRaisesRegex(OSError, "unconfirmed"):
+                hw.set_coolboost(True)
+            write.assert_called_once_with("coolboost", b"1\n")
+
+    def test_turbo_fans(self):
+        with patch.object(hw, "write_control") as write:
+            self.data["fan_slots"] = "slot0=2 slot3=1"
+            with self.assertRaises(OSError):
+                hw.set_turbo_fans(True)
+            write.assert_called_with("fan_mode", b"both max\n")
+            self.data["fan_slots"] = "slot0=1 slot3=1"
+            hw.set_turbo_fans(False)
+            write.assert_called_with("fan_mode", b"both release\n")
+
     def test_mode_command_and_readback(self):
         self.data["fan_slots"] = "slot0=1 slot3=2"
         with patch("os.open", return_value=42), patch("os.close"), \

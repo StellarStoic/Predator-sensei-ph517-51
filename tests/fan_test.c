@@ -9,7 +9,7 @@
 #include <string.h>
 #include <sys/types.h>
 
-typedef uint64_t u64;
+typedef unsigned long long u64;
 typedef uint32_t u32;
 struct device;
 struct device_attribute;
@@ -36,7 +36,7 @@ static int mode[4] = {1, 0, 0, 1};
 static int writes, ticks, failure, speeds;
 static int peer_at_auto;
 static u64 ps_mask = 0x227;
-enum { NORMAL, INTERRUPT, FAILED_MAX, FAILED_AUTO, HIGH_TEMP, ZERO_AUTO, STUCK_ZERO, BAD_SPEED, LOST_RPM, CPU_TRACE, GPU_TRACE };
+enum { NORMAL, INTERRUPT, FAILED_MAX, FAILED_AUTO, HIGH_TEMP, ZERO_AUTO, STUCK_ZERO, BAD_SPEED, LOST_RPM, CPU_TRACE, GPU_TRACE, FAILED_GPU_MAX };
 
 static int msleep_interruptible(int ms)
 {
@@ -99,7 +99,7 @@ static int ps_call(int method, u64 in, u64 *out)
 	if (failure == FAILED_AUTO && next == 1)
 		return -EIO;
 	mode[slot] = next;
-	return failure == FAILED_MAX && next == 2 ? -EIO : 0;
+	return (failure == FAILED_MAX || (failure == FAILED_GPU_MAX && slot == 3)) && next == 2 ? -EIO : 0;
 }
 
 #define sysfs_streq(a,b) (strcmp(a,b) == 0)
@@ -121,6 +121,69 @@ static unsigned long jiffies;
 static int command(const char *text)
 {
 	return fan_mode_store(NULL, NULL, text, strlen(text));
+}
+
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define DEVICE_ATTR_RO(n) int dummy_##n __attribute__((unused))
+#define DEVICE_ATTR_RW(n) int dummy_##n __attribute__((unused))
+#define sysfs_emit_at(b, n, ...) snprintf(b + n, 4096 - n, __VA_ARGS__)
+#define PS_WMI_GUID "gaming"
+#define pr_warn(...) ((void)0)
+
+static u64 offer, state;
+static int boost_writes, fail_boost;
+static int ps_wmi_call(const char *guid, u32 method, u64 arg, u64 *out)
+{
+	if (!strcmp(guid, PS_WMI_GUID)) {
+		assert(method == 4 && arg == 1);
+		*out = 1;
+	} else if (method == 2) {
+		assert(arg == 7 || arg == 0x207);
+		*out = arg == 7 ? offer : state;
+	} else {
+		assert(method == 1 && (arg == 7 || arg == 0x10007));
+		boost_writes++;
+		state = arg == 7 ? 0 : 0x100;
+		*out = 0;
+		if (fail_boost && boost_writes == 1)
+			return -EIO;
+	}
+	return 0;
+}
+#include "../kernel/boost.h"
+
+static void test_boost(void)
+{
+	char buf[4096];
+
+	failure = NORMAL;
+	ps_mask = 0x227;
+	assert(boost_probe_show(NULL, NULL, buf) > 0 && !boost_writes);
+	assert(strstr(buf, "coolboost_cap") && strstr(buf, "turbo_led"));
+	assert(coolboost_store(NULL, NULL, "1", 1) < 0 && !boost_writes);
+	offer = 0x30000;
+	assert(coolboost_store(NULL, NULL, "1", 1) < 0 && !boost_writes);
+	offer = 0x100;
+	state = 0xe1;
+	assert(coolboost_store(NULL, NULL, "1", 1) < 0 && !boost_writes);
+	state = 0;
+	assert(coolboost_show(NULL, NULL, buf) == 2 && !strcmp(buf, "0\n"));
+	assert(coolboost_store(NULL, NULL, "9", 1) < 0 && !boost_writes);
+	assert(command("cpu max") > 0);
+	assert(coolboost_store(NULL, NULL, "1", 1) < 0 && !boost_writes);
+	ps_release_fans();
+	assert(coolboost_store(NULL, NULL, "1", 1) == 1 && boost_writes == 1);
+	assert(coolboost_store(NULL, NULL, "1", 1) == 1 && boost_writes == 1);
+	assert(coolboost_store(NULL, NULL, "0", 1) == 1 && boost_writes == 2 && !state);
+	failure = ZERO_AUTO;
+	assert(coolboost_store(NULL, NULL, "1", 1) == 1 && state == 0x100);
+	assert(coolboost_store(NULL, NULL, "0", 1) < 0 && state == 0x100);
+	failure = NORMAL;
+	boost_writes = 0;
+	fail_boost = 1;
+	assert(coolboost_store(NULL, NULL, "0", 1) < 0 && boost_writes == 2 && state == 0x100);
+	assert(mode[0] == 1 && mode[3] == 1);
+	puts("CoolBoost guard simulations passed");
 }
 
 static void test_custom(void)
@@ -295,6 +358,25 @@ static void test_hold(void)
 	puts("Temporary hold simulations passed");
 }
 
+static void test_turbo_fans(void)
+{
+	failure = NORMAL;
+	assert(command("both max") > 0 && mode[0] == 2 && mode[3] == 2);
+	assert(command("both max") < 0);
+	assert(command("both release") > 0 && !managed_slots && mode[0] == 1 && mode[3] == 1);
+	assert(command("cpu custom30") > 0);
+	assert(command("both max") < 0 && mode[0] == 3 && mode[3] == 1);
+	assert(command("both release") < 0 && mode[0] == 3);
+	ps_release_fans();
+	failure = FAILED_GPU_MAX;
+	assert(command("both max") < 0 && !managed_slots && mode[0] == 1 && mode[3] == 1);
+	failure = NORMAL;
+	assert(command("both max") > 0);
+	ps_release_fans();
+	assert(!managed_slots && mode[0] == 1 && mode[3] == 1);
+	puts("Turbo fan simulations passed");
+}
+
 static void test_control(void)
 {
 	assert(command("cpu max") < 0);
@@ -388,4 +470,6 @@ int main(void)
 	test_custom();
 	test_independent_fans();
 	test_hold();
+	test_turbo_fans();
+	test_boost();
 }

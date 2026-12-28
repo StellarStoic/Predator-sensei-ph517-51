@@ -111,7 +111,7 @@ MANUAL_RPM = {
 
 
 def custom_available():
-    return control_available() and read(Path("/sys/module/predator_sensei/version")) == "0.7.0"
+    return control_available() and read(Path("/sys/module/predator_sensei/version")) in ("0.7.0", "0.8.0")
 
 
 def manual_target(name, rpm):
@@ -154,6 +154,30 @@ def write_control(node, command):
             raise OSError("Incomplete control command")
     finally:
         os.close(fd)
+
+
+def coolboost_state():
+    return {"0": False, "1": True}.get(read(SYSFS / "coolboost"))
+
+
+def set_coolboost(enable):
+    if type(enable) is not bool:
+        raise ValueError("Choose CoolBoost on or off")
+    before = coolboost_state()
+    if before is None:
+        raise OSError("CoolBoost capability or readback unavailable")
+    if before != enable:
+        write_control("coolboost", b"1\n" if enable else b"0\n")
+        if coolboost_state() != enable:
+            raise OSError("CoolBoost change unconfirmed")
+
+
+def set_turbo_fans(enable):
+    """The driver holds its control lock across both fan requests."""
+    write_control("fan_mode", b"both max\n" if enable else b"both release\n")
+    expected = "Max" if enable else "Auto"
+    if fan_modes() != {"CPU": expected, "GPU": expected}:
+        raise OSError(f"Could not verify both fans in {expected}")
 
 
 def set_fan_mode(name, mode):

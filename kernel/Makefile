@@ -79,7 +79,7 @@ dashboard:
 	flock -n -E 42 9 || { code=$$?; test "$$code" = 42 || exit "$$code"; echo "A Predator Sensei dashboard is already running."; exit 0; }; \
 	nodes=/sys/devices/platform/predator-sensei; \
 	if [ -d /sys/module/predator_sensei ]; then \
-		if [ ! -r "$$nodes/quick_key" ] || [ ! -w "$$nodes/fan_mode" ] || [ ! -w "$$nodes/keyboard_rgb" ]; then \
+		if [ ! -w "$$nodes/coolboost" ] || [ ! -r "$$nodes/quick_key" ] || [ ! -w "$$nodes/fan_mode" ] || [ ! -w "$$nodes/keyboard_rgb" ]; then \
 			echo "Loaded module lacks current fan controls or permissions. Close any active session first."; \
 			echo "If unused, run make -C kernel unload from the project root and retry."; \
 			exit 1; \
@@ -90,5 +90,29 @@ dashboard:
 	$(SUBMAKE) sign; \
 	sudo insmod predator_sensei.ko enable_fan_control=1 enable_quick_keys=1; \
 	trap 'sudo rmmod predator_sensei || { echo "Unload failed. Run make -C kernel unload from the project root."; exit 1; }' EXIT; \
-	sudo chown "$$(id -u)" "$$nodes/fan_mode" "$$nodes/keyboard_rgb" "$$nodes/quick_key"; \
+	sudo chown "$$(id -u)" "$$nodes/fan_mode" "$$nodes/keyboard_rgb" "$$nodes/quick_key" "$$nodes/coolboost"; \
 	../tools/sensei gui
+
+# Temporarily replace the installed service with a development build.
+.PHONY: probe-boost try-boost
+probe-boost try-boost: sign
+	@set -e; \
+	restore=0; loaded=0; \
+	if systemctl is-active --quiet predator-sensei.service; then \
+		grep -q "slot0=1 .*slot3=1 " /sys/devices/platform/predator-sensei/fan_slots || { echo "Return both fans to Auto first."; exit 1; }; \
+		sudo systemctl stop predator-sensei.service; restore=1; \
+	fi; \
+	trap 'if [ "$$loaded" = 1 ]; then sudo rmmod predator_sensei; fi; if [ "$$restore" = 1 ]; then sudo systemctl start predator-sensei.service; fi' EXIT; \
+	if [ "$@" = try-boost ]; then \
+		sudo insmod predator_sensei.ko enable_fan_control=1 enable_quick_keys=1; loaded=1; \
+		nodes=/sys/devices/platform/predator-sensei; \
+		sudo chown "$$(id -u)" "$$nodes/fan_mode" "$$nodes/keyboard_rgb" "$$nodes/quick_key" "$$nodes/coolboost"; \
+	else \
+		sudo insmod predator_sensei.ko; loaded=1; \
+	fi; \
+	cat /sys/devices/platform/predator-sensei/boost_probe; \
+	../tools/sensei status; \
+	if [ "$@" = try-boost ]; then \
+		../tools/sensei gui; \
+		../tools/sensei status; \
+	fi

@@ -79,6 +79,7 @@ class Dashboard(Gtk.Window):
         self.panels = {}
         self.previews = {}
         self.manual_available = hw.custom_available()
+        self.turbo = None
         if hw.control_available():
             actions = row(body)
             for name in ("CPU", "GPU"):
@@ -96,6 +97,20 @@ class Dashboard(Gtk.Window):
                     pair.add(button)
                     self.controls[name, mode] = button
                 self.add_slider(column, name)
+            if (hw.SYSFS / "boost_probe").exists():
+                self.boost_bar = Gtk.Box(spacing=12)
+                body.add(self.boost_bar)
+                self.turbo = Gtk.Button(label="Turbo fans")
+                self.turbo.set_tooltip_text("Switch both fans from Auto to Max. No overclocking.")
+                self.turbo.set_sensitive(False)
+                self.turbo.connect("clicked", lambda b: self.change_mode(b, "Both", self.turbo_target))
+                self.boost_bar.add(self.turbo)
+                label(self.boost_bar, "Both fans · Auto ↔ Max")
+                self.coolboost = Gtk.Button(label="Checking CoolBoost…")
+                self.coolboost.set_sensitive(False)
+                self.coolboost.set_tooltip_text("Firmware cooling boost. Requires both fans in Auto.")
+                self.coolboost.connect("clicked", lambda b: self.change_mode(b, "CoolBoost", self.cool_target))
+                self.boost_bar.pack_end(self.coolboost, False, False, 0)
             self.feedback = label(body, "Select Manual to adjust a fan for up to 60 seconds."
                                   if self.manual_available else "Reload the kernel module for Manual control.")
             self.feedback.set_line_wrap(True)
@@ -185,13 +200,17 @@ class Dashboard(Gtk.Window):
             return
         if isinstance(mode, int) and mode == hw.MANUAL_RPM[name][100]:
             mode = "Max"
-        if isinstance(mode, str):
-            self.controls[name, "Manual"].set_active(False)
+        if isinstance(mode, str) and name != "CoolBoost":
+            for fan in (("CPU", "GPU") if name == "Both" else (name,)):
+                self.controls[fan, "Manual"].set_active(False)
         self.auto_started = None
         self.generation += 1
         self.changing = True
         for control in self.controls.values():
             control.set_sensitive(False)
+        if self.turbo:
+            self.turbo.set_sensitive(False)
+            self.coolboost.set_sensitive(False)
         request = "Manual" if isinstance(mode, int) else mode
         self.feedback.set_text(f"Requesting {name} {request}…")
         self.mode_worker = Thread(target=self.write_mode, args=(name, mode))
@@ -199,7 +218,16 @@ class Dashboard(Gtk.Window):
 
     def write_mode(self, name, mode):
         try:
-            if isinstance(mode, int):
+            if name == "CoolBoost":
+                hw.set_coolboost(mode == "On")
+                print("CoolBoost readback:", hw.coolboost_state(), hw.cooling_sample(), flush=True)
+                GLib.idle_add(self.mode_done, f"CoolBoost {mode}.", name, mode)
+                return
+            if name == "Both":
+                hw.set_turbo_fans(mode == "Max")
+                print("Turbo fans:", hw.cooling_sample(), flush=True)
+                message = f"Both fans set to {mode}."
+            elif isinstance(mode, int):
                 hw.set_manual(name, mode)
                 _, estimate = hw.manual_target(name, mode)
                 message = f"{name} Manual ≈{estimate:,} rpm. Auto resumes within 60 seconds."
@@ -207,7 +235,12 @@ class Dashboard(Gtk.Window):
                 hw.set_fan_mode(name, mode)
                 message = (f"{name} Auto selected. Checking both fans for {AUTO_OBSERVATION_SECONDS} seconds…"
                            if mode == "Auto" else f"{name} Max selected. Check the RPM below.")
-            if mode == "Auto":
+            if name == "Both":
+                if mode == "Max":
+                    self.managed.update(("CPU", "GPU"))
+                else:
+                    self.managed.difference_update(("CPU", "GPU"))
+            elif mode == "Auto":
                 self.managed.discard(name)
                 held = hw.held_fan()
                 if held:
@@ -217,6 +250,7 @@ class Dashboard(Gtk.Window):
                 self.managed.add(name)
         except (OSError, ValueError) as error:
             message = f"Check fan readings. {name} request failed ({error})."
+            print(message, flush=True)
             mode = None
         GLib.idle_add(self.mode_done, message, name, mode)
 
@@ -248,9 +282,10 @@ class Dashboard(Gtk.Window):
         return True
 
     def sample(self, generation):
-        GLib.idle_add(self.display, generation, hw.temperatures(), *hw.fan_status(), hw.SYSFS.is_dir())
+        state = hw.coolboost_state() if self.turbo else None
+        GLib.idle_add(self.display, generation, hw.temperatures(), *hw.fan_status(), hw.SYSFS.is_dir(), state)
 
-    def display(self, generation, temps, fans, warning, loaded):
+    def display(self, generation, temps, fans, warning, loaded, cool=None):
         # A read started before a mode change can arrive after confirmation.
         if generation != self.generation:
             self.busy = False
@@ -271,6 +306,28 @@ class Dashboard(Gtk.Window):
                 self.auto_started = monotonic()
                 self.saw_zero = False
                 self.feedback.set_text(f"{' and '.join(sorted(ended))} returned to Auto. Monitoring Auto recovery.")
+        if self.turbo:
+            both_auto = all(fans.get(n, "").startswith("Auto · ") for n in ("CPU", "GPU"))
+            both_max = all(fans.get(n, "").startswith("Max · ") for n in ("CPU", "GPU"))
+            self.cool_target = "Off" if cool else "On"
+            ready = (not warning or cool is False) and all(
+                " rpm" in fans.get(n, "") for n in ("CPU", "GPU"))
+            if cool is None:
+                title = "CoolBoost unavailable"
+            elif not both_auto:
+                title = "Requires Auto"
+            elif not ready:
+                title = "Waiting for RPM"
+            else:
+                title = "Disable" if cool else "Enable"
+            if cool is not None:
+                title = f"CoolBoost {'on' if cool else 'off'} · {title}"
+            self.coolboost.set_label(title)
+            self.coolboost.set_sensitive(loaded and not self.changing and both_auto
+                                         and ready and cool is not None)
+            self.turbo_target = "Auto" if both_max else "Max"
+            self.turbo.set_label("Both to Auto" if both_max else "Turbo fans")
+            self.turbo.set_sensitive(loaded and not self.changing and (both_auto or both_max))
         for (name, mode), control in self.controls.items():
             current = fans.get(name, "")
             if mode == "Manual":
@@ -286,20 +343,25 @@ class Dashboard(Gtk.Window):
             control.set_sensitive(loaded and not self.changing and allowed)
         if self.auto_started is not None:
             elapsed = monotonic() - self.auto_started
-            print(f"After Auto +{elapsed:.1f}s", fans, temps, flush=True)
+            if elapsed <= AUTO_OBSERVATION_SECONDS:
+                print(f"After Auto +{elapsed:.1f}s", fans, temps, flush=True)
             positive = not warning and all(" rpm" in fans.get(k, "") for k in ("CPU", "GPU"))
-            if warning:
+            # Stop verbose logging after a minute. Auto can stay at zero
+            # longer, so keep the feedback live until both readings return.
+            if not positive:
                 self.saw_zero = True
-                self.feedback.set_text("Waiting for RPM readings. Max remains available.")
-            elif self.saw_zero and positive:
+                if elapsed >= AUTO_OBSERVATION_SECONDS:
+                    self.feedback.set_text("Rotation unconfirmed. Check airflow and temperatures.")
+                elif warning and all(fans.get(n, "").startswith("Auto · ") for n in ("CPU", "GPU")):
+                    self.feedback.set_text("Auto is active. Firmware controls when the fans spin up.")
+                else:
+                    self.feedback.set_text("Waiting for RPM readings. Max remains available.")
+            elif self.saw_zero:
                 self.feedback.set_text(f"Both fans reported positive RPM again at +{elapsed:.1f}s.")
                 self.saw_zero = False
-            if elapsed >= AUTO_OBSERVATION_SECONDS:
+            if positive and elapsed >= AUTO_OBSERVATION_SECONDS:
+                self.feedback.set_text(f"Both fans reported positive RPM at +{elapsed:.1f}s.")
                 self.auto_started = None
-                if not positive:
-                    self.feedback.set_text("Rotation unconfirmed. Check airflow and temperatures.")
-                else:
-                    self.feedback.set_text("Both fans currently report positive RPM.")
         self.note.set_text(warning or "Acer WMI readings · Refresh every 2 s"
                            if loaded else "Load predator_sensei for fan readings.")
         self.busy = False
