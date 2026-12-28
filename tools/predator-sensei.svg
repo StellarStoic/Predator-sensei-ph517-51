@@ -1,0 +1,10 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+ <circle cx="32" cy="32" r="30" fill="#10141b" stroke="#61dfeb" stroke-width="3"/>
+ <g fill="#61dfeb">
+  <path id="blade" d="M27 24Q16 10 34 8Q46 8 48 16Q38 16 35 23Z"/>
+  <use xlink:href="#blade" transform="rotate(90 32 32)"/>
+  <use xlink:href="#blade" transform="rotate(180 32 32)"/>
+  <use xlink:href="#blade" transform="rotate(270 32 32)"/>
+  <circle cx="32" cy="32" r="6"/>
+ </g>
+</svg>

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Predator Sensei
+Comment=Monitor temperatures and control Predator fans, lighting and quick keys
+Exec=/usr/local/bin/sensei gui
+Icon=predator-sensei
+Terminal=false
+Categories=System;Monitor;

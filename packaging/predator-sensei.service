@@ -1,0 +1,14 @@
+[Unit]
+Description=Load Predator Sensei controls for the configured desktop user
+After=systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe predator_sensei enable_fan_control=1 enable_quick_keys=1
+ExecStart=/usr/bin/chown @UID@ /sys/devices/platform/predator-sensei/fan_mode /sys/devices/platform/predator-sensei/keyboard_rgb /sys/devices/platform/predator-sensei/quick_key
+ExecStop=/usr/sbin/modprobe -r predator_sensei
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Run with a GTK display. All fan writes and background sampling are mocked."""
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from dashboard import Dashboard, GLib
+
+
+class ManualSlider(unittest.TestCase):
+    def setUp(self):
+        for method in ("control_available", "custom_available"):
+            self.enterContext(patch("hardware." + method, return_value=True))
+        self.write = self.enterContext(patch("hardware.set_manual"))
+        self.held = self.enterContext(patch("hardware.held_fan", return_value=None))
+        self.mode = self.enterContext(patch("hardware.set_fan_mode"))
+        self.enterContext(patch.object(Dashboard, "refresh"))
+        self.enterContext(patch("quick_keys.hw.SYSFS", Path("/nonexistent-test")))
+        self.window = Dashboard()
+        self.addCleanup(GLib.source_remove, self.window.timer)
+
+    def apply(self, name):
+        w = self.window
+        w.controls[name, "Apply"].clicked()
+        w.mode_worker.join()
+        while w.changing:
+            GLib.MainContext.default().iteration(True)
+
+    def test_independent_modes(self):
+        w = self.window
+        fans = {"CPU": "Auto · 2100 rpm", "GPU": "Auto · 1700 rpm"}
+        for name in fans:
+            w.display(w.generation, {}, fans, "", True)
+            self.assertTrue(w.controls[name, "Apply"].get_sensitive())
+            self.apply(name)
+            fans[name] = "Manual · 2100 rpm"
+        self.assertEqual(w.managed, {"CPU", "GPU"})
+        w.display(w.generation, {}, fans, "", True)
+        w.controls["CPU", "Auto"].clicked()
+        w.mode_worker.join()
+        while w.changing:
+            GLib.MainContext.default().iteration(True)
+        self.mode.assert_called_once_with("CPU", "Auto")
+        fans["CPU"] = "Auto · 0 rpm"
+        w.display(w.generation, {}, fans, "CPU reported 0 RPM", True)
+        self.assertEqual(w.managed, {"GPU"})
+        self.assertTrue(w.controls["GPU", "Apply"].get_sensitive())
+        self.assertFalse(w.controls["CPU", "Apply"].get_sensitive())
+        fans["GPU"] = "Auto · 1700 rpm"
+        w.display(w.generation, {}, fans, "CPU reported 0 RPM", True)
+        self.assertFalse(w.managed)
+
+    def test_hold(self):
+        w = self.window
+        self.held.return_value = "GPU"
+        w.write_mode("CPU", "Auto")
+        while not w.auto_started:
+            GLib.MainContext.default().iteration(True)
+        self.assertIn("Holding GPU", w.feedback.get_text())
+        self.assertEqual(w.managed, {"GPU"})
+        fans = {"CPU": "Auto · 0 rpm", "GPU": "Hold · 1700 rpm"}
+        w.display(w.generation, {}, fans, "CPU reported 0 RPM", True)
+        for action in ("Apply", "Auto", "Max"):
+            self.assertTrue(w.controls["GPU", action].get_sensitive())
+        fans["GPU"] = "Auto · 1700 rpm"
+        w.display(w.generation, {}, fans, "CPU reported 0 RPM", True)
+        self.assertFalse(w.managed)
+
+    def test_close_releases_without_requesting_hold(self):
+        w = self.window
+        w.managed.update(("CPU", "GPU"))
+        with patch("hardware.release_fan") as release, patch("dashboard.Gtk.main_quit"), patch.object(GLib, "source_remove"):
+            w.close_dashboard(w)
+        self.assertEqual([call.args for call in release.call_args_list], [("CPU",), ("GPU",)])
+        self.mode.assert_not_called()
+
+    def test_app_chooser(self):
+        from dashboard import Gtk
+        def choose(dialog):
+            grid = dialog.get_content_area().get_children()[0]
+            for i in range(1, 4):
+                for n in range(2, 7):
+                    choice = grid.get_child_at(i, n)
+                    self.assertEqual(choice.get_active_id(), "")
+                    choice.set_active(1)
+            return Gtk.ResponseType.OK
+        with patch("quick_keys.assignments", return_value={}), patch("quick_keys.save") as save, \
+                patch.object(Gtk.Dialog, "run", choose):
+            self.window.quick_keys.configure(None)
+        saved = save.call_args.args[1]
+        self.assertEqual(len(saved), 15)
+        self.assertTrue(saved["Green-5"].endswith(".desktop"))
+
+    def test_preview_and_apply(self):
+        w = self.window
+        auto = {"CPU": "Auto · 2100 rpm", "GPU": "Auto · 1700 rpm"}
+        for name in auto:
+            w.display(w.generation, {}, auto, "", True)
+            self.assertFalse(w.panels[name].get_reveal_child())
+            w.controls[name, "Manual"].clicked()
+            self.assertTrue(w.panels[name].get_reveal_child())
+            slider = w.sliders[name]
+            slider.set_value(1)
+            self.assertIn("minimum", w.controls[name, "Apply"].get_label())
+            self.assertIn("0%", w.previews[name].get_text())
+            slider.set_value(2134)
+            self.write.assert_not_called()
+            self.apply(name)
+            self.write.assert_called_once_with(name, 2134)
+            self.write.reset_mock()
+            w.display(w.generation, {}, dict(auto, **{name: "Manual · 2100 rpm"}), "", True)
+            self.assertTrue(w.controls[name, "Apply"].get_sensitive())
+            slider.set_value(slider.get_adjustment().get_upper())
+            self.assertIn("100%", w.previews[name].get_text())
+            self.apply(name)
+            self.mode.assert_called_once_with(name, "Max")
+            self.mode.reset_mock()
+
+
+if __name__ == "__main__":
+    unittest.main()

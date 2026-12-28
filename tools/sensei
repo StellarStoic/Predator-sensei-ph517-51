@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Predator Sensei for the Acer Predator PH517-51."""
+import argparse
+import sys
+
+import hardware as hw
+
+
+def status():
+    for label, (temp, source) in hw.temperatures().items():
+        print(f"{label:6}  {temp}  ({source})")
+    if hw.SYSFS.is_dir():
+        fans, warning = hw.fan_status()
+        for label, value in fans.items():
+            print(f"{label} fan  {value}")
+        if warning:
+            print(warning)
+        metadata()
+    else:
+        print("Fan readings unavailable. Load predator_sensei with make -C kernel load.")
+    print("Keyboard lighting:", hw.lighting_issue() or ("native WMI" if hw.native_lighting() else "facer detected"))
+
+
+def metadata():
+    for label, name in (("Fan slots", "fan_slots"), ("Supported sensors", "supported_sensors")):
+        print(f"{label}: {hw.read(hw.SYSFS / name) or 'unavailable'}")
+
+
+def probe():
+    print("Model:", hw.read(hw.DMI / "product_name"))
+    print("BIOS:", hw.read(hw.DMI / "bios_version"))
+    metadata()
+    raw = (hw.SYSFS / "probe").read_text().strip()
+    if not raw:
+        raise OSError("Empty sensor probe")
+    print(raw)
+    if not any(" status=0 " in line for line in raw.splitlines()):
+        raise OSError("No successful sensor replies")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("status", help="show temperatures and fans (default)")
+    check = commands.add_parser("check-fans", help="observe Auto RPM and temperatures for 30 seconds")
+    check.add_argument("--recovery", action="store_true", help="watch for sustained positive RPM after Auto")
+    commands.add_parser("probe", help="read Acer WMI slots, bitmap and sensor IDs 1–24")
+    gui = commands.add_parser("gui", help="open the GTK dashboard")
+    gui.add_argument("--tray", action="store_true", help="start in the notification area")
+    rgb = commands.add_parser("rgb", help="set four static keyboard colors from left to right")
+    rgb.add_argument("colors", nargs=4, metavar="RRGGBB")
+    args = parser.parse_args()
+    try:
+        if args.command == "gui":
+            from dashboard import run
+            run(args.tray)
+        elif args.command == "rgb":
+            hw.set_colors(args.colors)
+            print("Static colors sent. Check the keyboard to confirm.")
+        elif args.command == "check-fans":
+            hw.check_cooling(args.recovery)
+        elif args.command == "probe":
+            probe()
+        else:
+            status()
+    except (ImportError, OSError, ValueError) as error:
+        print(f"sensei: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

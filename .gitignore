@@ -1,0 +1,16 @@
+# build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+.*.cmd
+*.zst
+.tmp_versions/
+Module.symvers
+modules.order
+
+# python
+__pycache__/
+*.pyc
+.venv/
