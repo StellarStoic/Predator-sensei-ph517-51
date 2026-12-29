@@ -40,6 +40,18 @@ def row(parent):
 
 
 class Dashboard(Gtk.Window):
+    def show_about(self):
+        driver = hw.read(hw.DRIVER_VERSION) or "unavailable"
+        dialog = Gtk.AboutDialog(
+            transient_for=self, modal=True, destroy_with_parent=True,
+            program_name="Predator Sensei", version=hw.APP_VERSION,
+            logo=self.get_icon(), license_type=Gtk.License.GPL_2_0,
+            comments=f"Linux controls for the Acer Predator PH517-51\nLoaded driver version: {driver}",
+            website="https://github.com/StellarStoic/Predator-sensei-ph517-51",
+            website_label="Project on GitHub")
+        dialog.connect("response", lambda widget, _: widget.destroy())
+        dialog.present()
+
     def __init__(self, application=None):
         super().__init__(title="Predator Sensei")
         self.set_icon_from_file(ICON)
@@ -51,9 +63,13 @@ class Dashboard(Gtk.Window):
             self.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self.add(body)
-        header = Gtk.Box()
+        header = Gtk.Box(spacing=12)
         body.add(header)
         label(header, "Predator Sensei", "title")
+        label(header, f"v{hw.APP_VERSION}")
+        about = Gtk.Button(label="About")
+        about.connect("clicked", lambda _: self.show_about())
+        header.pack_end(about, False, False, 0)
         header.pack_end(Gtk.Label(label=hw.read(hw.DMI / "product_name") or "Linux"), False, False, 0)
         label(body, "TEMPERATURES", "section")
         cards = row(body)

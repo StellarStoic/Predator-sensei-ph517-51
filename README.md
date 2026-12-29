@@ -19,7 +19,8 @@ before using Manual. Installation requires systemd, DKMS, matching kernel
 headers, a C build toolchain, Python 3, PyGObject and GTK 3. With Secure
 Boot, configure DKMS to sign with an enrolled key first.
 
-Close any development dashboard and unload any temporary test module.
+To upgrade, return both fans to Auto and choose **Quit** from the tray
+before running the same installer. Unload any temporary test module.
 From the repository root, run the installer as the desktop user who will
 control the laptop. The sudo prompt hides password keystrokes.
 
@@ -28,6 +29,9 @@ sudo bash packaging/install.sh
 ```
 
 Open **Predator Sensei** from the applications menu or run `sensei gui`.
+The header shows the app version. **About** in the dashboard or tray
+shows both the app and loaded driver versions. Run `sensei --version`
+to check the app version in a terminal.
 Use `sensei status` for terminal readings. Select **Start in tray at login**
 to start hidden on subsequent desktop logins. Uncheck it to disable this.
 The preference lives in the user's XDG autostart directory.

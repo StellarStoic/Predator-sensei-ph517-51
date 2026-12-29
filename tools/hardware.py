@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+APP_VERSION = "0.8.0"
+DRIVER_VERSION = Path("/sys/module/predator_sensei/version")
 SYSFS = Path("/sys/devices/platform/predator-sensei")
 DMI = Path("/sys/class/dmi/id")
 HWMON = Path("/sys/class/hwmon")

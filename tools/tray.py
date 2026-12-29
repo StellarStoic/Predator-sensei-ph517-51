@@ -45,7 +45,8 @@ class Tray:
         self.icon.set_tooltip_text("Predator Sensei")
         self.icon.connect("activate", self.toggle)
         self.menu = Gtk.Menu()
-        for title, action in (("Show dashboard", window.present), ("Quit", window.destroy)):
+        for title, action in (("Show dashboard", window.present),
+                              ("About", window.show_about), ("Quit", window.destroy)):
             item = Gtk.MenuItem(label=title)
             item.connect("activate", lambda _, fn=action: fn())
             self.menu.append(item)

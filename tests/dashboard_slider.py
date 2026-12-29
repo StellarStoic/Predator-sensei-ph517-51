@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from dashboard import Dashboard, GLib
+from dashboard import Dashboard, GLib, Gtk
+import hardware as hw
 
 
 class ManualSlider(unittest.TestCase):
@@ -28,6 +29,17 @@ class ManualSlider(unittest.TestCase):
         w.mode_worker.join()
         while w.changing:
             GLib.MainContext.default().iteration(True)
+
+    def test_about_versions(self):
+        for driver in ("0.7.0", None):
+            with patch.object(hw, "read", return_value=driver) as read:
+                self.window.show_about()
+            read.assert_called_once_with(hw.DRIVER_VERSION)
+            dialog = next(w for w in Gtk.Window.list_toplevels()
+                          if isinstance(w, Gtk.AboutDialog) and w.get_transient_for() == self.window)
+            self.assertEqual(dialog.get_version(), hw.APP_VERSION)
+            self.assertIn(driver or "unavailable", dialog.get_comments())
+            dialog.response(Gtk.ResponseType.CLOSE)
 
     def test_independent_modes(self):
         w = self.window

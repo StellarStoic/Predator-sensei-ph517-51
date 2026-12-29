@@ -43,6 +43,7 @@ def probe():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"Predator Sensei {hw.APP_VERSION}")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("status", help="show temperatures and fans (default)")
     check = commands.add_parser("check-fans", help="observe Auto RPM and temperatures for 30 seconds")

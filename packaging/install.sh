@@ -65,4 +65,4 @@ test "$(cat /sys/module/predator_sensei/version)" = "$version"
 for node in fan_mode keyboard_rgb quick_key coolboost; do
     test "$(stat -c %u /sys/devices/platform/predator-sensei/$node)" = "$SUDO_UID"
 done
-echo "Predator Sensei installed. Open Predator Sensei from the desktop menu."
+echo "Predator Sensei $version installed. Open Predator Sensei from the desktop menu."
