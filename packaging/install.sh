@@ -11,10 +11,6 @@ if [[ $(cat /sys/class/dmi/id/product_name) != "Predator PH517-51" ||
     echo "Installation requires the tested PH517-51 BIOS V1.16." >&2
     exit 1
 fi
-if [[ -d /sys/module/predator_sensei ]] && ! systemctl is-active --quiet predator-sensei.service; then
-    echo "Close the development dashboard and unload the test module first." >&2
-    exit 1
-fi
 for tool in dkms systemctl modinfo modprobe runuser; do command -v "$tool" >/dev/null; done
 version=0.8.0
 kernel=$(uname -r)
@@ -26,11 +22,26 @@ if [[ -e /usr/local/bin/sensei && $(readlink -f /usr/local/bin/sensei) != "$targ
     echo "Another program already owns /usr/local/bin/sensei." >&2
     exit 1
 fi
-if [[ -d /sys/module/predator_sensei ]]; then
+module=/sys/module/predator_sensei
+if [[ -d $module ]]; then
     grep -q 'slot0=1 .*slot3=1 ' /sys/devices/platform/predator-sensei/fan_slots || {
         echo "Return both fans to Auto and quit the dashboard first." >&2
         exit 1
     }
+    if ! systemctl is-active --quiet predator-sensei.service; then
+        # The 0.7.0 WMI alias could load a read-only instance before
+        # systemd requested controls. A failed unit won't run ExecStop.
+        if systemctl is-failed --quiet predator-sensei.service &&
+           [[ $(cat "$module/version") == 0.7.0 &&
+              $(cat "$module/parameters/enable_fan_control") == N &&
+              $(cat "$module/parameters/enable_fan_test") == N ]]; then
+            echo "Unloading the read-only 0.7.0 driver before upgrading."
+            modprobe -r predator_sensei
+        else
+            echo "Close the development dashboard and unload the test module first." >&2
+            exit 1
+        fi
+    fi
 fi
 install -d "$src" "$target" /usr/local/bin
 install -m 0644 kernel/{Makefile,dkms.conf,predator_sensei.c,*.h} "$src/"
